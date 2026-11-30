@@ -17,9 +17,13 @@ models:
         data_tests:
           - not_null
       - name: connector_id
-        description: "Connector identifier extracted from the payload. Null for message actions that don't carry connector context (e.g. Authorize, Heartbeat)."
+        description: "Network-unique Connector id, '<charger_id>-<connector_number>' (e.g. 'CH-002-3'). OCPP 1.6 numbers connectors per charger, not per port, built from the payload's connectorId. Connector 0 (the charger as a whole) becomes '<charger_id>-0'. Null for message actions that don't carry connector context (e.g. Authorize, Heartbeat)."
+        data_tests:
+          - scoped_by_charger
       - name: port_id
-        description: "Identifier for the port, resolved from int_connectors (charger_id + connector_id -> port_id). Null for message actions that don't carry connector context (e.g. Authorize, Heartbeat), or if the connector isn't found in int_connectors."
+        description: "Network-unique Port id, '<charger_id>-<port number>' (e.g. 'CH-002-1'). Unique on its own, so count(distinct port_id) counts Ports, resolved from int_connectors (charger_id + connector_id -> port_id). Null for message actions that don't carry connector context (e.g. Authorize, Heartbeat), for connector 0, or if the connector isn't found in int_connectors."
+        data_tests:
+          - scoped_by_charger
       - name: location_id
         description: "Identifier for the charger's location, resolved from int_chargers (charger_id -> location_id). Null if the charger isn't found in int_chargers."
     data_tests:
@@ -44,13 +48,15 @@ models:
         data_tests:
           - not_null
       - name: connector_id
-        description: "Identifier for the connector"
+        description: "Network-unique Connector id, '<charger_id>-<connector_number>' (e.g. 'CH-002-3'). OCPP 1.6 numbers connectors per charger, not per port."
         data_tests:
           - not_null
+          - scoped_by_charger
       - name: port_id
-        description: "Identifier for the port"
+        description: "Network-unique Port id, '<charger_id>-<port number>' (e.g. 'CH-002-1'). Unique on its own, so count(distinct port_id) counts Ports."
         data_tests:
           - not_null
+          - scoped_by_charger
       - name: latest_status
         description: "Most recent OCPP status for this connector"
         data_tests:
@@ -92,13 +98,15 @@ models:
         data_tests:
           - not_null
       - name: connector_id
-        description: "Identifier for the connector"
+        description: "Network-unique Connector id, '<charger_id>-<connector_number>' (e.g. 'CH-002-3'). OCPP 1.6 numbers connectors per charger, not per port."
         data_tests:
           - not_null
+          - scoped_by_charger
       - name: port_id
-        description: "Identifier for the port. Carried through from int_ocpp_logs, which resolves it from int_connectors (charger_id + connector_id -> port_id)."
+        description: "Network-unique Port id, '<charger_id>-<port number>' (e.g. 'CH-002-1'). Unique on its own, so count(distinct port_id) counts Ports. Carried through from int_ocpp_logs, which resolves it from int_connectors (charger_id + connector_id -> port_id)."
         data_tests:
           - not_null
+          - scoped_by_charger
       - name: location_id
         description: "Identifier for the charger's location. Carried through from int_ocpp_logs, which resolves it from int_chargers (charger_id -> location_id). Null if the charger isn't found in int_chargers."
       - name: ingested_ts
@@ -135,7 +143,7 @@ models:
       - name: confirmation_ingested_ts
         description: "Timestamp when the confirmation was ingested"
       - name: updated_ts
-        description: "The latest real event timestamp incorporated into this row so far - next_ingested_ts once known, else the status event's own ingested_ts - carried forward and advanced (via greatest()) across every incremental run that touches the row. Downstream consumers (int_connector_preparing) use this, not ingested_ts, to avoid understating their own progress when a row is re-emitted with newly-known next_status."
+        description: "The latest real event timestamp incorporated into this row so far - next_ingested_ts once known, else the status event's own ingested_ts - carried forward and advanced (via greatest()) across every incremental run that touches the row. Downstream consumers (int_connector_preparing, int_faulted_outages) use this, not ingested_ts, to pick up a row again once its next_status becomes known."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           arguments:
@@ -162,11 +170,14 @@ models:
         data_tests:
           - not_null
       - name: connector_id
-        description: "Identifier for the charging connector"
+        description: "Network-unique Connector id, '<charger_id>-<connector_number>' (e.g. 'CH-002-3'). OCPP 1.6 numbers connectors per charger, not per port."
         data_tests:
           - not_null
+          - scoped_by_charger
       - name: port_id
-        description: "Identifier for the port. Carried through from int_status_changes, which resolves it from int_connectors (charger_id + connector_id -> port_id). Null if the connector isn't found in int_connectors."
+        description: "Network-unique Port id, '<charger_id>-<port number>' (e.g. 'CH-002-1'). Unique on its own, so count(distinct port_id) counts Ports. Carried through from int_status_changes, which resolves it from int_connectors (charger_id + connector_id -> port_id). Null if the connector isn't found in int_connectors."
+        data_tests:
+          - scoped_by_charger
       - name: location_id
         description: "Identifier for the charger's location. Carried through from int_status_changes, which resolves it from int_chargers (charger_id -> location_id). Null if the charger isn't found in int_chargers."
       - name: unique_id
@@ -229,11 +240,14 @@ models:
         data_tests:
           - not_null
       - name: connector_id
-        description: "Connector ID for this transaction"
+        description: "Network-unique Connector id, '<charger_id>-<connector_number>' (e.g. 'CH-002-3'). OCPP 1.6 numbers connectors per charger, not per port."
         data_tests:
           - not_null
+          - scoped_by_charger
       - name: port_id
-        description: "Identifier for the port, resolved from int_connectors (charger_id + connector_id -> port_id). Null if the connector isn't found in int_connectors."
+        description: "Network-unique Port id, '<charger_id>-<port number>' (e.g. 'CH-002-1'). Unique on its own, so count(distinct port_id) counts Ports. Resolved from int_connectors (charger_id + connector_id -> port_id). Null if the connector isn't found in int_connectors."
+        data_tests:
+          - scoped_by_charger
       - name: location_id
         description: "Identifier for the charger's location, resolved from int_chargers (charger_id -> location_id). Null if the charger isn't found in int_chargers."
       - name: ingested_ts
@@ -279,35 +293,27 @@ models:
               - ingested_ts
 
   - name: int_driver_aggregates
-    description: "Incremental per-driver aggregation over fact_charge_attempts. Maintains running first/last timestamps and authorization statuses per id_tag. Also tracks unauthorized attempts ('__UNKNOWN__' id_tag) under the sentinel row in dim_drivers downstream."
+    description: "Incremental per-driver history. First/last seen are the earliest/latest fact_visits.visit_end_ts. Each run merges drivers with a visit written in the window into stored state. first_visit_id and last_visit_id let a rewritten visit replace its own stored end, so an extended first visit moves first seen later. Visits with no end are excluded. Visits with no id_tag accumulate under __UNKNOWN__."
     columns:
       - name: id_tag
-        description: "Driver identifier (id_tag) observed in OCPP messages. Natural key; null rows (unauthorized attempts) are excluded."
+        description: "Driver credential natural key; __UNKNOWN__ represents visits with no id_tag."
         data_tests:
           - not_null
           - unique
+      - name: first_visit_id
+        description: "Visit that set first_seen_ts. visit_id is stable when a visit is extended, which lets the merge recognise a rewritten first visit. Not exposed in dim_drivers."
+        data_tests:
+          - not_null
+      - name: last_visit_id
+        description: "Visit that set last_seen_ts. Not exposed in dim_drivers."
+        data_tests:
+          - not_null
       - name: first_seen_ts
-        description: "Earliest charge_attempt_start_ts for this driver. Updated via least() on each incremental merge to handle late-arriving events."
+        description: "visit_end_ts of first_visit_id, the earliest observed visit end for this credential. Moves later if that visit is extended; limited by available source history."
         data_tests:
           - not_null
       - name: last_seen_ts
-        description: "Most recent charge_attempt_start_ts for this driver. Updated via greatest() on each incremental merge."
-        data_tests:
-          - not_null
-      - name: first_authorization_status
-        description: "Authorization status at the driver's earliest charge attempt. Follows first_seen_ts: updated when a new batch contains an earlier event."
-        data_tests:
-          - accepted_values:
-              arguments:
-                values: ['Accepted', 'Blocked', 'Expired', 'Invalid', 'ConcurrentTx']
-      - name: latest_authorization_status
-        description: "Authorization status at the driver's most recent charge attempt. Follows last_seen_ts: updated when a new batch contains a later event."
-        data_tests:
-          - accepted_values:
-              arguments:
-                values: ['Accepted', 'Blocked', 'Expired', 'Invalid', 'ConcurrentTx']
-      - name: incremental_ts
-        description: "Largest incremental_ts from fact_charge_attempts processed into this row. Serves as the watermark for the next incremental run."
+        description: "Latest observed visit_end_ts for this credential."
         data_tests:
           - not_null
     data_tests:
@@ -318,9 +324,15 @@ models:
             severity: error
 
 
+
   - name: int_meter_values
     description: "Intermediate incremental model that processes transaction-level aggregated meter values. Provides min, max, and average values for each measurand aggregated across the entire transaction. Use for transaction-level analysis."
     columns:
+      - name: meter_value_id
+        description: "Null-safe surrogate key for the measurement aggregate, generated from transaction_id, ingested_ts, connector_id, measurand, unit, and phase (connector_id is network-unique, so it already identifies the charger). Used as the incremental merge key."
+        data_tests:
+          - unique
+          - not_null
       - name: charger_id
         description: "Unique identifier for the charging point"
         data_tests:
@@ -330,11 +342,14 @@ models:
         data_tests:
           - not_null
       - name: connector_id
-        description: "Unique identifier for the connector within the charging point"
+        description: "Network-unique Connector id, '<charger_id>-<connector_number>' (e.g. 'CH-002-3'). OCPP 1.6 numbers connectors per charger, not per port."
         data_tests:
           - not_null
+          - scoped_by_charger
       - name: port_id
-        description: "Identifier for the port. Carried through from int_ocpp_logs, which resolves it from int_connectors (charger_id + connector_id -> port_id). Null if the connector isn't found in int_connectors."
+        description: "Network-unique Port id, '<charger_id>-<port number>' (e.g. 'CH-002-1'). Unique on its own, so count(distinct port_id) counts Ports. Carried through from int_ocpp_logs, which resolves it from int_connectors (charger_id + connector_id -> port_id). Null if the connector isn't found in int_connectors."
+        data_tests:
+          - scoped_by_charger
       - name: location_id
         description: "Identifier for the charger's location. Carried through from int_ocpp_logs, which resolves it from int_chargers (charger_id -> location_id). Null if the charger isn't found in int_chargers."
       - name: ingested_ts
@@ -376,6 +391,9 @@ models:
         data_tests:
           - not_null
     data_tests:
+      - not_null:
+          arguments:
+            column_name: _incremental_ts
       - dbt_utils.unique_combination_of_columns:
           arguments:
             combination_of_columns:
@@ -421,9 +439,10 @@ models:
         data_tests:
           - not_null
       - name: port_id
-        description: "Port identifier within the Charger."
+        description: "Network-unique Port id, '<charger_id>-<port number>' (e.g. 'CH-002-1'). Unique on its own, so count(distinct port_id) counts Ports."
         data_tests:
           - not_null
+          - scoped_by_charger
       - name: connector_count
         description: "Number of Connectors on this Port."
         data_tests:
@@ -449,13 +468,17 @@ models:
         data_tests:
           - not_null
       - name: port_id
-        description: "Port identifier within the Charger."
+        description: "Port that contains this Connector. Network-unique Port id, '<charger_id>-<port number>' (e.g. 'CH-002-1'). Unique on its own, so count(distinct port_id) counts Ports."
         data_tests:
           - not_null
+          - scoped_by_charger
       - name: connector_id
-        description: "Connector identifier within the Port."
+        description: "Network-unique Connector id, '<charger_id>-<connector_number>' (e.g. 'CH-002-3'). OCPP 1.6 numbers connectors per charger, not per port."
         data_tests:
           - not_null
+          - scoped_by_charger
+      - name: connector_number
+        description: "OCPP 1.6 connectorId: the Connector's number within the Charger (1, 2, ...), as in the raw connectors source and OCPP payloads. Numbered per charger, not per port. Not unique across the network; use connector_id to identify a Connector."
       - name: connector_type
         description: "Type of connector (e.g., CCS, NACS, CHAdeMO)."
         data_tests:
@@ -472,3 +495,29 @@ models:
               - charger_id
               - port_id
               - connector_id
+
+  - name: int_charger_commissioned_daily
+    description: "Time each charger was in commission on each calendar day, between its commissioned and decommissioned timestamps (up to the latest OCPP log if still in commission). Partial on the first and last day of the commission range. Used as the denominator for uptime. One row per charger_id + date_id."
+    columns:
+      - name: charger_id
+        description: "Charger identifier"
+        data_tests:
+          - not_null
+      - name: date_id
+        description: "Calendar day (date), from the dim_dates time spine"
+        data_tests:
+          - not_null
+      - name: commissioned_minutes
+        description: "Minutes the charger was commissioned on this day (partial on the first and last day of the commission range)"
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+                max_value: 1440
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - charger_id
+              - date_id

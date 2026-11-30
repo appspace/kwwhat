@@ -117,10 +117,12 @@ semantic_models:
     dimensions:
       - name: visit_end_ts
         type: time
+        description: "When the visit ended: its last charge attempt stopped. The default time dimension. Aggregate visit outcomes and reliability rates by it, since a visit's outcome is known only once it ends."
         type_params:
           time_granularity: day
       - name: visit_start_ts
         type: time
+        description: "When the visit started: its first charge attempt began. Not for reliability: cut by start, a period counts visits whose outcome isn't known yet, so its success and failure rates read low."
         type_params:
           time_granularity: day
       - name: first_charger_id
@@ -130,18 +132,18 @@ semantic_models:
       - name: is_first_attempt_success
         type: categorical
         description: "True when the visit was successful with only one attempt."
-        expr: case when is_successful and charge_attempt_count = 1 then true else false end
+        expr: case when is_successful is null then null when is_successful and charge_attempt_count = 1 then true else false end
       - name: is_troubled_success
         type: categorical
         description: "True when the visit succeeded but required more than one attempt."
-        expr: case when is_successful and charge_attempt_count > 1 then true else false end
+        expr: case when is_successful is null then null when is_successful and charge_attempt_count > 1 then true else false end
       - name: is_successful
         type: categorical
-        description: "True when the visit ended in a successful charge."
+        description: "True when the visit ended in a successful charge (its last charge attempt was successful), false when it failed, null while its last attempt is still in progress. Why a failed visit failed is charge_attempt__failure_reason, through the charge_attempt entity."
       - name: is_failed
         type: categorical
-        description: "True when the visit did not end in a successful charge."
-        expr: case when is_successful then false else true end
+        description: "True when the visit did not end in a successful charge. Null while its last attempt is still in progress."
+        expr: not is_successful
       - name: last_error_code
         type: categorical
         description: "The error_code of the most recent StatusNotification error observed across all attempts in the visit - not necessarily from the visit's last attempt. Null when no attempt in the visit had an error."
@@ -162,10 +164,6 @@ semantic_models:
         description: "Number of successful visits."
         agg: count
         expr: case when is_successful then visit_id end
-      - name: visit_success_count
-        description: "Boolean count of successful visits for rate calculations."
-        agg: sum_boolean
-        expr: is_successful
       - name: visit_duration_minutes_average
         description: "Average duration of visits in minutes."
         agg: average
@@ -197,13 +195,13 @@ semantic_models:
       - name: failed_visits_count
         description: "Number of visits that failed (did not end in successful charge)."
         agg: count
-        expr: case when is_successful then null else visit_id end
+        expr: case when not is_successful then visit_id end
 
   - name: charge_attempts
     description: "Semantic model for analyzing individual charge attempts and success metrics."
     model: ref('fact_charge_attempts')
     defaults:
-      agg_time_dimension: charge_attempt_start_ts
+      agg_time_dimension: charge_attempt_stop_ts
     entities:
       - name: charge_attempt
         type: primary
@@ -220,16 +218,23 @@ semantic_models:
     dimensions:
       - name: charge_attempt_start_ts
         type: time
+        description: "When the attempt started: Preparing, or StartTransaction when there was no Preparing. Not for reliability: cut by start, a period counts attempts whose outcome isn't known yet."
         type_params:
           time_granularity: day
       - name: charge_attempt_stop_ts
         type: time
+        description: "When the attempt stopped: StopTransaction, or the connector's next status after Preparing when there was no transaction. The default time dimension. Aggregate attempt outcomes by it, since an attempt's outcome is known only once it stops. Null while still in Preparing."
         type_params:
           time_granularity: day
       - name: is_successful
         type: categorical
-        description: "True when there is a transaction, the attempt does not end faulted, the stop reason is valid, and energy transferred exceeds 0.1 kWh."
-        expr: case when transaction_id is not null and (next_status is null or next_status != 'Faulted') and transaction_stop_reason in ('Local', 'Remote', 'EVDisconnected') and energy_transferred_kwh is not null and energy_transferred_kwh > 0.1 then true else false end
+        description: "True when there is a transaction, the driver's id_tag was not rejected, the attempt does not end faulted, the transaction stopped with a valid stop reason, and energy transferred exceeds 0.1 kWh. False when failure_reason is set; null while the attempt is in progress and hasn't failed yet (an open transaction, or no transaction yet while still in Preparing): neither successful nor failed."
+      - name: failure_reason
+        type: categorical
+        description: "Why a failed attempt failed: the most specific success criterion it missed, in this order. AUTH_REJECTED (the id_tag was rejected in StartTransaction.conf), FAULTED_AFTER (the next status after Preparing was Faulted), INVALID_STOP_REASON (stopped for a reason other than Local, Remote or EVDisconnected), LOW_KWH (0.1 kWh or less), and last NO_TRANSACTION (the connector left Preparing without a transaction and nothing more specific explains why, including authorization rejected before one). Null when the attempt was successful, and while it is in progress: an open transaction, or no transaction yet while the connector is still in Preparing. Split failed attempts or visits by it to attribute failures."
+      - name: id_tag_status
+        type: categorical
+        description: "Authorization status the central system returned for the driver's id_tag in StartTransaction.conf: Accepted, Blocked, Expired, Invalid or ConcurrentTx. Null for attempts without an id_tag."
       - name: next_status
         type: categorical
       - name: transaction_stop_reason
@@ -238,6 +243,7 @@ semantic_models:
         type: categorical
       - name: connector_id
         type: categorical
+        description: "Network-unique connector id, '<charger_id>-<OCPP connectorId>' (e.g. 'CH-002-3'). OCPP numbers connectors per charger, not per port."
       - name: status
         type: categorical
       - name: has_error
@@ -272,9 +278,9 @@ semantic_models:
         agg: average
         expr: case when is_successful then energy_transferred_kwh end
       - name: failed_attempts_count
-        description: "Number of failed charge attempts."
+        description: "Number of failed charge attempts. Open transactions are neither successful nor failed."
         agg: count
-        expr: case when is_successful then null else charge_attempt_id end
+        expr: case when not is_successful then charge_attempt_id end
       - name: attempts_with_transaction_count
         description: "Number of attempts that had an associated transaction."
         agg: count
@@ -285,7 +291,7 @@ semantic_models:
         expr: case when transaction_id is not null then cast(is_successful as integer) else null end
 
   - name: drivers
-    description: "Driver dimension. One row per RFID id_tag observed in OCPP charge attempts, plus an UNKNOWN sentinel for unauthorized visits."
+    description: "Driver dimension. One row per RFID id_tag with an observed visit end, plus an UNKNOWN sentinel for unauthorized visits. First/last seen use visit ends; credentials are absent until they have a visit with an end."
     model: ref('dim_drivers')
     defaults:
       agg_time_dimension: first_seen_ts
@@ -298,23 +304,17 @@ semantic_models:
         type: categorical
       - name: is_known_driver
         type: categorical
-      - name: first_authorization_status
-        type: categorical
-      - name: latest_authorization_status
-        type: categorical
       - name: first_seen_ts
         type: time
+        description: "Earliest observed visit end, limited by available source history; default acquisition time."
         type_params:
           time_granularity: day
       - name: last_seen_ts
         type: time
+        description: "Latest observed visit end."
         type_params:
           time_granularity: day
     measures:
-      - name: drivers_count
-        description: "Total number of distinct drivers, including the UNKNOWN sentinel."
-        agg: count
-        expr: driver_key
       - name: known_drivers_count
         description: "Number of drivers with a real id_tag, excluding the UNKNOWN sentinel."
         agg: sum_boolean
@@ -322,7 +322,7 @@ semantic_models:
 
   - name: uptime
     description: "Port-level daily uptime: fraction of commissioned minutes not lost to outages."
-    model: ref('fact_uptime')
+    model: ref('fact_uptime_daily')
     defaults:
       agg_time_dimension: date_id
     entities:
@@ -347,11 +347,28 @@ semantic_models:
         type: categorical
       - name: port_id
         type: categorical
+        description: "Network-unique port id, '<charger_id>-<port number>' (e.g. 'CH-002-1'). Count distinct port_id to count ports."
     measures:
-      - name: uptime_average
-        description: "Average uptime as the fraction of commissioned time that was up."
-        agg: average
-        expr: uptime
+      - name: commissioned_minutes_total
+        description: "Total minutes ports were commissioned. Denominator for duration-weighted uptime."
+        agg: sum
+        expr: commissioned_minutes
+      - name: uptime_minutes_total
+        description: "Total commissioned minutes ports were not down. Numerator for duration-weighted uptime."
+        agg: sum
+        expr: uptime_minutes
+      - name: downtime_minutes_total
+        description: "Total minutes ports were down (OFFLINE + FAULTED) within their commissioned time. Same total as downtime_minutes_detailed_total in downtime_daily; use that one to slice by reason or error code."
+        agg: sum
+        expr: downtime_minutes
+      - name: offline_downtime_minutes_total
+        description: "Total minutes ports were down because the charger was OFFLINE (no heartbeats)."
+        agg: sum
+        expr: offline_downtime_minutes
+      - name: faulted_downtime_minutes_total
+        description: "Total minutes ports were down because the port was FAULTED."
+        agg: sum
+        expr: faulted_downtime_minutes
 
   - name: downtime_daily
     description: "Minutes each port was down per day, split by downtime_type (FAULTED: the port reported a fault; OFFLINE: no heartbeats from the charger) and reason ('NoHeartbeat' for OFFLINE; for FAULTED, the error name, 'NoError' if none was reported, or 'UnknownError' if the code isn't in error_codes). Use it when uptime drops, to find out why: which ports, locations and days lost the most time, whether chargers were broken or just unreachable, and which errors cost the most minutes. Join error_codes for description. For the headline reliability number use uptime instead."
@@ -380,13 +397,14 @@ semantic_models:
         type: categorical
       - name: port_id
         type: categorical
+        description: "Network-unique port id, '<charger_id>-<port number>' (e.g. 'CH-002-1'). Count distinct port_id to count ports."
       - name: downtime_type
         type: categorical
       - name: reason
         type: categorical
     measures:
-      - name: downtime_minutes_total
-        description: "Total downtime minutes."
+      - name: downtime_minutes_detailed_total
+        description: "Total downtime minutes at outage-reason grain. Sliceable by downtime_type, reason and error code; use it to drill into downtime_minutes_total from uptime."
         agg: sum
         expr: duration_minutes
 
@@ -408,6 +426,13 @@ metrics:
     type: simple
     type_params:
       measure: visits_count
+
+  - name: total_successful_visits
+    description: "Count of charging visits where the driver successfully charged, on the first attempt or after retries."
+    label: "Total successful visits"
+    type: simple
+    type_params:
+      measure: successful_visits_count
 
   - name: total_charge_attempts
     description: "Total number of charge attempts across all visits."
@@ -446,7 +471,7 @@ metrics:
       measure: failed_visits_count
 
   - name: first_attempt_success_rate
-    description: "Primary reliability metric. Proportion of visits where the first attempt succeeded."
+    description: "Primary reliability metric. Proportion of visits where the first attempt succeeded. A visit still in progress (its last attempt's transaction open, or no transaction yet while still in Preparing) is in the denominator but in no numerator, so first_attempt_success_rate, troubled_success_rate and failed_rate can add up to less than 1; the remainder is the share of visits still in progress."
     label: "First attempt success rate"
     type: ratio
     type_params:
@@ -454,7 +479,7 @@ metrics:
       denominator: total_visits
 
   - name: troubled_success_rate
-    description: "Primary reliability metric. Proportion of visits that were troubled successes."
+    description: "Primary reliability metric. Proportion of visits that were troubled successes. A visit still in progress (its last attempt's transaction open, or no transaction yet while still in Preparing) is in the denominator but in no numerator, so first_attempt_success_rate, troubled_success_rate and failed_rate can add up to less than 1; the remainder is the share of visits still in progress."
     label: "Troubled success rate"
     type: ratio
     type_params:
@@ -462,23 +487,45 @@ metrics:
       denominator: total_visits
 
   - name: failed_rate
-    description: "Primary reliability metric. Proportion of visits that failed."
+    description: "Primary reliability metric. Proportion of visits that failed. A visit still in progress (its last attempt's transaction open, or no transaction yet while still in Preparing) is in the denominator but in no numerator, so first_attempt_success_rate, troubled_success_rate and failed_rate can add up to less than 1; the remainder is the share of visits still in progress."
     label: "Failed rate"
     type: ratio
     type_params:
       numerator: failed_visits
       denominator: total_visits
 
-  - name: average_uptime
-    description: "Primary reliability metric. Average port uptime as the fraction of commissioned time that was up, not in outage."
-    label: "Average uptime"
+  - name: total_commissioned_minutes
+    description: "Total minutes ports were commissioned (in service) over the period. Denominator of uptime."
+    label: "Total commissioned minutes"
     type: simple
     type_params:
-      measure: uptime_average
+      measure: commissioned_minutes_total
+
+  - name: total_uptime_minutes
+    description: "Total commissioned minutes ports were up, not in outage (total_commissioned_minutes - total_downtime_minutes). Numerator of uptime."
+    label: "Total uptime minutes"
+    type: simple
+    type_params:
+      measure: uptime_minutes_total
+
+  - name: uptime_ratio
+    description: "Primary reliability metric. Duration-weighted port uptime: share of commissioned minutes that were up, not in outage (total_uptime_minutes / total_commissioned_minutes). Correct at any grain and period, because each port-day counts by its commissioned minutes, so a partial first or last day of commission weighs less than a full day. When uptime drops, drill into total_downtime_minutes_detailed to find out why."
+    label: "Uptime ratio"
+    type: ratio
+    type_params:
+      numerator: total_uptime_minutes
+      denominator: total_commissioned_minutes
 
   - name: total_downtime_minutes
-    description: "Drill down metric for uptime. Total minutes of downtime, sliceable by downtime_type (FAULTED/OFFLINE), by reason, and, for FAULTED downtime, by vendor error code."
+    description: "Total minutes ports were down (OFFLINE + FAULTED) within their commissioned time, sliceable by port, charger, location and date. To find out why, drill into total_downtime_minutes_detailed."
     label: "Total downtime minutes"
     type: simple
     type_params:
       measure: downtime_minutes_total
+
+  - name: total_downtime_minutes_detailed
+    description: "Drill down metric for uptime and total_downtime_minutes. Same total minutes of downtime, sliceable by downtime_type (FAULTED/OFFLINE), by reason, and, for FAULTED downtime, by vendor error code."
+    label: "Total downtime minutes (detailed)"
+    type: simple
+    type_params:
+      measure: downtime_minutes_detailed_total

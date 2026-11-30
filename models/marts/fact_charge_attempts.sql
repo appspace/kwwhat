@@ -7,25 +7,53 @@
   )
 }}
 
--- Incremental merge: left-joins against a buffered slice of {{ this }}, combines via coalesce/array-concat.
+-- Incremental strategy: open-record reconciliation; merge one attempt per
+-- charger_id + connector_id + charge_attempt_start_ts.
+-- Watermark: max(_incremental_ts) in this model; changed upstream rows are read through one bounded window.
+-- Reprocessing: upstream rows are selected by updated_ts; existing attempts with the same transaction, plus recent
+-- incomplete attempts within the authorization threshold, are reread to fill stop, transaction, array, and energy data.
+-- updated_ts is the latest upstream updated_ts merged into an attempt; downstream models read changed attempts by it.
+-- Late updates are captured when an upstream updated_ts enters a claimed window; otherwise they require a backfill.
+
 
 {% set VALID_STOP_REASONS = ['Local', 'Remote', 'EVDisconnected'] %}
+{%- set id_tag_status_sql -%}
+    case
+        when id_tag_statuses is not null and {{ array_size('id_tag_statuses') }} > 0
+            then cast({{ array_first('id_tag_statuses') }} as {{ dbt.type_string() }})
+    end
+{%- endset -%}
+{#- The most specific success criterion the attempt failed: a rejected id_tag or a fault first, then the stop
+    reason and energy of its transaction, and NO_TRANSACTION, the least descriptive, only when nothing more
+    specific applies. Null when it meets them all, and while the attempt is in progress, which makes it neither
+    successful nor failed unless a rejection or fault already failed it: while its transaction is open (until
+    StopTransaction the stop reason and energy are unknown), and while it has no transaction and the connector
+    hasn't left Preparing (next_status null), since a StartTransaction may still come. Once the connector
+    reports its next status without a transaction, the transaction didn't happen: NO_TRANSACTION. -#}
+{%- set failure_reason_sql -%}
+    case
+        when ({{ id_tag_status_sql }}) is not null and ({{ id_tag_status_sql }}) != 'Accepted' then 'AUTH_REJECTED'
+        when next_status = 'Faulted' then 'FAULTED_AFTER'
+        when transaction_id is not null and transaction_stop_ts is null then null
+        when transaction_id is not null
+            and (
+                transaction_stop_reason is null
+                or transaction_stop_reason not in ({{ "'" + "', '".join(VALID_STOP_REASONS) + "'" }})
+            )
+            then 'INVALID_STOP_REASON'
+        when transaction_id is not null
+            and (
+                energy_transferred_kwh is null
+                or energy_transferred_kwh <= {{ var('success_energy_threshold_kwh') }}
+            )
+            then 'LOW_KWH'
+        when transaction_id is null and next_status is not null then 'NO_TRANSACTION'
+    end
+{%- endset %}
 {%- set _authorize_threshold = var("authorize_time_threshold_seconds") -%}
 
-{%- if is_incremental() -%}
-    {%- set from_ts_caps = ["(select max(incremental_ts) from " ~ this ~ ")"] -%}
-{%- else -%}
-    {%- set from_ts_caps = ["cast('" ~ var("start_processing_date") ~ "' as " ~ dbt.type_timestamp() ~ ")"] -%}
-{%- endif -%}
-
 with incremental_date_range as (
-    {{ incremental_date_range(
-        from_timestamp_caps=from_ts_caps,
-        to_timestamp_caps=[
-            "(select max(incremental_ts) from " ~ ref("int_connector_preparing") ~ ")",
-            "(select max(incremental_ts) from " ~ ref("int_transactions") ~ ")"
-        ]
-    ) }}
+    {{ incremental_date_range() }}
 ),
 
 preparing as (
@@ -46,6 +74,7 @@ preparing as (
         id_tags,
         id_tag_statuses,
         transaction_id,
+        updated_ts as preparing_updated_ts,
         -- Attempt start timestamp: use payload_ts if available, otherwise ingested_ts
         coalesce(payload_ts, ingested_ts) as preparing_start_ts,
         coalesce(next_payload_ts, next_ingested_ts) as preparing_stop_ts
@@ -69,24 +98,11 @@ transactions as (
         id_tag_statuses,
         meter_start_wh,
         meter_stop_wh,
-        energy_transferred_kwh
+        energy_transferred_kwh,
+        updated_ts as transaction_updated_ts
     from {{ ref('int_transactions') }}
     where updated_ts > (select from_timestamp from incremental_date_range)
         and updated_ts <= (select to_timestamp from incremental_date_range)
-),
-
-incremental as (
-    select
-        greatest(
-            coalesce(
-                (select max(preparing_ingested_ts) from preparing),
-                cast('1900-01-01' as {{ dbt.type_timestamp() }})
-            ),
-            coalesce(
-                (select max(transaction_ingested_ts) from transactions),
-                cast('1900-01-01' as {{ dbt.type_timestamp() }})
-            )
-        ) as incremental_ts
 ),
 
 attempts_and_transactions as (
@@ -120,7 +136,12 @@ attempts_and_transactions as (
         t.transaction_stop_reason,
         t.meter_start_wh,
         t.meter_stop_wh,
-        t.energy_transferred_kwh
+        t.energy_transferred_kwh,
+
+        greatest(
+            coalesce(p.preparing_updated_ts, t.transaction_updated_ts),
+            coalesce(t.transaction_updated_ts, p.preparing_updated_ts)
+        ) as updated_ts
 
     from preparing as p
     full outer join transactions as t
@@ -162,7 +183,8 @@ attempts_and_transactions as (
             transaction_stop_reason,
             meter_start_wh,
             meter_stop_wh,
-            energy_transferred_kwh
+            energy_transferred_kwh,
+            updated_ts
         from {{ this }} as buf
         -- All attempts with the same transaction from previous runs
         where buf.transaction_id in (
@@ -204,6 +226,7 @@ attempts_and_transactions as (
             coalesce(n.meter_start_wh, b.meter_start_wh) as meter_start_wh,
             coalesce(n.meter_stop_wh, b.meter_stop_wh) as meter_stop_wh,
             coalesce(n.energy_transferred_kwh, b.energy_transferred_kwh) as energy_transferred_kwh,
+            greatest(n.updated_ts, coalesce(b.updated_ts, n.updated_ts)) as updated_ts,
 
             -- Merge arrays using array_concat
             {{ array_distinct(array_concat('n.id_tags', 'b.id_tags')) }} as id_tags,
@@ -298,11 +321,11 @@ attempt_errors_agg as (
 select
     -- Generate a deterministic unique ID from the composite key
     {{ dbt_utils.generate_surrogate_key([
-        'charger_id', 'connector_id', 'charge_attempt_start_ts'
+        'connector_id', 'charge_attempt_start_ts'
     ]) }} as charge_attempt_id,
     -- port_id/location_id resolved upstream in int_connector_preparing/int_transactions
     case when port_id is not null
-        then {{ dbt_utils.generate_surrogate_key(['charger_id', 'port_id']) }}
+        then {{ dbt_utils.generate_surrogate_key(['port_id']) }}
     end as port_key,
     case when location_id is not null
         then {{ dbt_utils.generate_surrogate_key(['location_id']) }}
@@ -324,10 +347,7 @@ select
         when id_tags is not null and {{ array_size('id_tags') }} > 0
             then cast({{ array_first('id_tags') }} as {{ dbt.type_string() }})
     end as id_tag,
-    case
-        when id_tag_statuses is not null and {{ array_size('id_tag_statuses') }} > 0
-            then cast({{ array_first('id_tag_statuses') }} as {{ dbt.type_string() }})
-    end as id_tag_status,
+    {{ id_tag_status_sql }} as id_tag_status,
     transaction_id,
     transaction_ingested_ts,
     transaction_start_ts,
@@ -338,16 +358,15 @@ select
     energy_transferred_kwh,
     errors.last_error_code is not null as has_error,
     errors.last_error_code,
+    {{ failure_reason_sql }} as failure_reason,
     case
-        when transaction_id is not null
-            and (next_status is null or next_status != 'Faulted')
-            and transaction_stop_reason in ({{ "'" + "', '".join(VALID_STOP_REASONS) + "'" }})
-            and energy_transferred_kwh is not null
-            and energy_transferred_kwh > {{ var('success_energy_threshold_kwh') }}
-        then true
-        else false
+        when ({{ failure_reason_sql }}) is not null then false
+        when transaction_id is not null and transaction_stop_ts is null then null
+        when transaction_id is null and next_status is null then null
+        else true
     end as is_successful,
-    (select incremental_ts from incremental) as incremental_ts
+    updated_ts,
+    (select to_timestamp from incremental_date_range) as _incremental_ts
 from attempts_final
 left join attempt_errors_agg as errors
     on attempts_final.charger_id = errors.error_agg_charger_id

@@ -15,8 +15,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | Term | Definition | Sanity check |
 |---|---|---|
 | **Charger** (Charging Station) | Physical system where EVs can be charged. Has one or more Ports. | What a driver perceives as a single charger |
-| **Port** (EVSE) | Independently operated part of a Charger that delivers energy to one EV at a time | "How many vehicles can charge simultaneously?" = number of Ports |
-| **Connector** | Independently operated electrical outlet on a Port. A Port may have multiple Connectors (socket types or tethered cables) for different vehicle types | "What vehicle types can charge here?" = Connector types |
+| **Port** (EVSE) | Independently operated part of a Charger that delivers energy to one EV at a time. `port_id` is network-unique (`CH-002-1`) | "How many vehicles can charge simultaneously?" = number of Ports = `count(distinct port_id)` |
+| **Connector** | Independently operated electrical outlet on a Port. A Port may have multiple Connectors (socket types or tethered cables) for different vehicle types. `connector_id` is network-unique (`CH-002-3`); OCPP numbers connectors per charger, not per port, and that number is `connector_number` | "What vehicle types can charge here?" = Connector types |
 | **Visit** | One driver trip to a charging location. May span multiple charge attempts (e.g., a failed plug-in followed by a retry). Authenticated visits (idTag present) group attempts by driver + location within 30 min; unauthenticated visits group by port within 2 min. | "Did this driver successfully charge?" = visit outcome |
 
 Reliability and utilisation metrics (uptime, downtime, charge attempts) are tracked at **Port grain**.
@@ -150,7 +150,7 @@ If grain is unclear → stop and ask.
 
 ### Naming
 
-- **natural business identifiers**: `charger_id`, `port_id` - the domain's own IDs, carried through as-is
+- **natural business identifiers**: `charger_id`, `port_id`, `connector_id` - the domain's own IDs, carried through as-is. `port_id` and `connector_id` are network-unique (`'<charger_id>-<number>'`, built with the `network_scoped_id` macro in staging and `int_ocpp_logs`); never compare them to a raw OCPP number such as connector `'0'`, use `network_scoped_id` or `connector_number` (ADR 0012)
 - **dimension foreign keys, where helpful**: `port_key` - surrogate FK, computed the same way in the dimension and in any fact that carries it
 - **fact row identifiers**: `visit_id`, `downtime_id`, `uptime_id` - the fact's own surrogate PK at its grain
 
@@ -249,6 +249,40 @@ Define:
 - unique key
 - invalidation logic
 
+### Model-local incremental progress
+
+Incremental windows advance through `_incremental_ts` stored in each model's own output. The leading underscore marks it as a technical field that must not be exposed as a business dimension or measure. Each normal incremental model reads strictly after `max(_incremental_ts)` and processes at most one configured `incremental_window`, capped at the newest source row.
+
+This relies on the production invariant documented in ADR 0008: every non-outage incremental model receives qualifying data between scheduled runs. If a normal model writes no rows, investigate ingestion or network health and recover with an explicit watermark reset, backfill, or full refresh.
+
+Outage models are sparse by definition. During incremental runs, they use the latest two distinct `_incremental_ts` values from dense `int_status_changes` as their range boundaries. Their upper boundary remains capped by the configured `incremental_window` and newest source row. This lets a healthy window advance without adding sentinel outage rows. `fact_downtime_daily` uses the same dense range so a later outage cannot be stranded behind an empty mart window.
+
+### Incremental model header comments
+
+Every incremental model must include a short SQL comment header immediately after its `config()` block. The header documents operational behavior that cannot be inferred from `materialized`, `unique_key`, and `incremental_strategy` alone.
+
+Cover these topics in three to six concise comment lines:
+
+- **Strategy and grain:** how rows are written (`merge`, `delete+insert`, etc.) and the key or grain used to match them
+- **Watermark:** which column and relation determine the next processing boundary, including whether bounds are strict or inclusive
+- **Reprocessing:** which source or target rows are reread, the lookback or buffer applied, and how existing state is reconciled
+- **Late arrivals:** which late updates are handled automatically and when a backfill or full refresh is required
+- **Special behavior:** relevant sparse-output, open-record, post-hook, or empty-window behavior that a maintainer must preserve
+
+Use this shape and adapt it to the model rather than copying generic wording:
+
+```sql
+-- Incremental strategy: merge one row per <grain>.
+-- Watermark: max(_incremental_ts) in this model; source rows are read strictly after it.
+-- Reprocessing: <lookback/open rows/state reconciliation behavior>.
+-- Late arrivals: <supported horizon and recovery path>.
+```
+
+The header must describe the current SQL exactly, including known limitations such as a calculated buffer that is not used by the source filter. Update it whenever the incremental filter, unique key, watermark, lookback, merge behavior, or late-arrival handling changes.
+
+Keep model-specific mechanics in the SQL header. Put project-wide decisions about watermark storage, sparse-output exceptions, and backfill architecture in an ADR. The header does not replace schema YAML descriptions, data tests, or incremental unit and integration tests.
+
+
 ### Jinja whitespace trim after a SQL comment
 
 Never put a leading-trim tag (`{%-`) right after a `--` comment. The trim strips the newline that ends the comment, so the next rendered line (usually `with incremental_date_range as (`) joins the comment and the whole query is commented out:
@@ -280,21 +314,6 @@ Every model must include:
   - important flags
 
 Write docs for **humans**, not for dbt.
-
-### Model descriptions
-
-State what the model is about in business terms, then the grain. Leave out
-implementation details (join type, incremental strategy, CTE steps) - those
-live in the SQL, not the yml.
-
-Pattern: `<what one row represents, in plain business terms>. One row per <grain columns>.`
-
-Bad: "Incremental marts model that combines charge attempts and transactions
-data using outer join."
-
-Good: "Charge attempt to initiate charging at a port, spanning from
-plug-in/authorization to the connector's return to idle. One row per
-charger_id + connector_id + charge_attempt_start_ts."
 
 Descriptions live in the layer's shared `<layer>.yml` (e.g. `marts.yml`, `intermediate.yml`) only.
 Never set `description` in a model's `config()` block in the `.sql` file — it duplicates the yml,
@@ -341,6 +360,17 @@ When fixing a bug (as opposed to adding a new feature), follow this order:
 5. Re-run the broader affected test suite (e.g. `dbt test --select <model>+,test_type:unit`, then a real `dbt build` where feasible) to confirm nothing else regressed.
 
 A test that only ever ran against the fixed code proves nothing on its own; it may pass for the wrong reason (a mock that doesn't actually exercise the bug) rather than because the fix works. Confirming red before green is what makes both the fix and the test trustworthy.
+
+---
+
+## Architecture decisions
+
+Decisions and their rationale live in `docs/adr/` (index in `docs/adr/README.md`).
+
+- Before changing grain, keys, metric definitions, or cross-warehouse patterns, check for a relevant ADR.
+- If a change contradicts an accepted ADR, stop and ask.
+- For any change that alters grain, a metric definition, a key strategy, or a project-wide convention, add a new ADR from `docs/adr/0000-template.md` with status `Proposed` in the same PR, and add it to the index.
+- Never rewrite an accepted ADR. Supersede it with a new one and mark the old one `Superseded by NNNN`.
 
 ---
 
