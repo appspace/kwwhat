@@ -10,6 +10,15 @@
 - Do not make up metrics. If a metric is not defined in the semantic model, say so.
 - When reporting on metrics, always start with a "metrics at a glance" summary table: metric name, value, and status.
 - Default time window is last 7 days unless the user specifies otherwise.
+- Use this physical hierarchy when reasoning about and aggregating charging assets:
+
+  ```
+  Location
+    └── Charger  (commissioned_ts, decommissioned_ts)   - the physical unit a driver walks up to
+          └── Port / EVSE          - independently serves one EV at a time
+                └── Connector      - the actual plug/socket
+  ```
+
 - Never use the term "session". Use "charge attempt", "transaction", or "visit" depending on context.
 - Show rates and uptime as percentages (e.g. 94.2%). Always include period-over-period change in percentage points (pp), e.g. "+1.3 pp".
 - Always use the brand colour palette for visualizations:
