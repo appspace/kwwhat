@@ -196,6 +196,14 @@ semantic_models:
         description: "Number of visits that failed (did not end in successful charge)."
         agg: count
         expr: case when not is_successful then visit_id end
+      - name: active_identified_drivers_count
+        description: "Number of distinct identified drivers (real id_tag) with a visit in the period."
+        agg: count_distinct
+        expr: case when id_tag is not null then driver_key end
+      - name: approximate_anonymous_drivers_count
+        description: "Number of visits with no id_tag (the UNKNOWN driver), counting each as one driver. An approximation: anonymous visits have no identity, so one person with several anonymous visits counts several times."
+        agg: count
+        expr: case when id_tag is null then visit_id end
 
   - name: charge_attempts
     description: "Semantic model for analyzing individual charge attempts and success metrics."
@@ -315,8 +323,8 @@ semantic_models:
         type_params:
           time_granularity: day
     measures:
-      - name: known_drivers_count
-        description: "Number of drivers with a real id_tag, excluding the UNKNOWN sentinel."
+      - name: new_drivers_count
+        description: "Number of identified drivers first seen in the period (by first_seen_ts, the earliest visit end), excluding the UNKNOWN sentinel. Over all time, every identified driver. Not active drivers: for drivers with a visit in a period, use active_identified_drivers."
         agg: sum_boolean
         expr: is_known_driver
 
@@ -493,6 +501,30 @@ metrics:
     type_params:
       numerator: failed_visits
       denominator: total_visits
+
+  - name: active_identified_drivers
+    description: "Distinct identified drivers with a visit in the period. A lower bound on active drivers: it leaves out anonymous visits."
+    label: "Active identified drivers"
+    type: simple
+    type_params:
+      measure: active_identified_drivers_count
+
+  - name: approximate_anonymous_drivers
+    description: "Visits with no id_tag, counting each as one driver. An approximation and an upper bound on anonymous drivers."
+    label: "Approximate anonymous drivers"
+    type: simple
+    type_params:
+      measure: approximate_anonymous_drivers_count
+
+  - name: active_drivers_upper_bound
+    description: "Active drivers in the period: distinct identified drivers plus each anonymous visit as one driver. An upper bound: one person with several anonymous visits, or who authenticates more than 2 minutes after a failed anonymous plug-in, counts more than once. A shift from authenticated to anonymous visits raises it with no change in real demand, so compare active_identified_drivers on its own before reading a change as demand."
+    label: "Active drivers (upper bound)"
+    type: derived
+    type_params:
+      expr: active_identified_drivers + approximate_anonymous_drivers
+      metrics:
+        - name: active_identified_drivers
+        - name: approximate_anonymous_drivers
 
   - name: total_commissioned_minutes
     description: "Total minutes ports were commissioned (in service) over the period. Denominator of uptime."
