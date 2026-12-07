@@ -35,6 +35,9 @@ This project is designed for AI engineers, data practitioners, and CSMS provider
 | `troubled_success_rate` | Proportion of visits that were troubled success |
 | `failed_rate` | Proportion of visits that failed. With the two success rates it can add up to less than 1: the remainder is visits still in progress |
 | `average_attempts_per_visit` | Total charge attempts divided by total visits |
+| `active_identified_drivers` | Distinct identified drivers with a visit in the period, a lower bound on active drivers |
+| `approximate_anonymous_drivers` | Visits with no id_tag, each counted as one driver |
+| `active_drivers_upper_bound` | Active identified drivers plus approximate anonymous drivers, an upper bound on active drivers |
 
 ---
 
