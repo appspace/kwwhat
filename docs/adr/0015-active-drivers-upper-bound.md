@@ -15,7 +15,7 @@ Active drivers can't be counted exactly. A visit with no `id_tag` belongs to the
 - Rename `known_drivers_count` to `new_drivers_count` and describe what it returns per period.
 - Count active drivers on `visits`, cut by `visit_end_ts` like other visit metrics:
   - `active_identified_drivers`: distinct identified drivers with a visit in the period. A lower bound on active drivers.
-  - `approximate_anonymous_drivers`: visits with no `id_tag`, each counted as one driver.
+  - `approximate_anonymous_active_drivers`: visits with no `id_tag`, each counted as one driver.
   - `active_drivers_upper_bound`: their sum, named as an upper bound.
 
 ## Alternatives considered
