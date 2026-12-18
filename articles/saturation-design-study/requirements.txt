@@ -1,0 +1,5 @@
+# Tested with Python 3.9 and 3.13
+jupyter==1.1.1
+numpy==2.0.2
+pandas==2.3.3
+statsmodels==0.14.6
