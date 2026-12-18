@@ -12,6 +12,9 @@ This article walks you through how to recover the true treatment effect:
 - On synthetic data with known truth, a naive comparison at partly treated sites overstates the effect at multi-charger sites by **about 2×**. The saturation model recovers the true pattern.
 - Metrics that measure a charger's own reliability, like **success rate per attempt**, are largely hedged from this interference. They pay for it with blind spots: they miss volume, and they can't see a charger that drivers skip because it's offline.
 
+  <img width="848" height="693" alt="Screenshot 2026-12-18 at 10 23 14 AM" src="https://github.com/user-attachments/assets/1473cd15-8225-4e6c-ab6a-c1458af97c5a" />
+
+
 ---
 
 ## 1. The question
