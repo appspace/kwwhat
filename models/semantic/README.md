@@ -34,6 +34,9 @@ Semantic models reference marts only.
 | active_identified_drivers | Distinct identified drivers with a visit in the period (a lower bound on active drivers) |
 | approximate_anonymous_active_drivers | Visits with no id_tag, each counted as one driver |
 | active_drivers_upper_bound | Active identified drivers plus approximate anonymous drivers (an upper bound) |
+| new_drivers | Identified drivers first seen in the period (network-wide) |
+| returning_drivers | Active identified drivers first seen before the period (network-wide) |
+| visits_per_driver | Total visits / active drivers (upper bound) |
 | uptime_ratio | Duration-weighted port uptime: total uptime minutes / total commissioned minutes |
 | total_commissioned_minutes | Total minutes ports were commissioned |
 | total_uptime_minutes | Total commissioned minutes ports were up, not in outage |
