@@ -44,8 +44,8 @@ This demo spins up three services via Docker Compose:
 ## What happens under the hood
 
 ```
-seeds/                          demo/
-ocpp_1_6_synthetic_logs_14d.csv  ──▶  duckdb-init  ──▶  raw.duckdb
+seeds/seeds_dev/                demo/
+ocpp_1_6_synthetic_logs.csv  ──▶  duckdb-init  ──▶  raw.duckdb
 ports.csv                                                    │
                                                              ▼
                                                            dbt build
@@ -58,7 +58,7 @@ ports.csv                                                    │
                                                           nao chat
 ```
 
-1. **duckdb-init** reads the two CSV files in `seeds/` and loads them into `raw.duckdb` — a file that acts as the raw data warehouse.
+1. **duckdb-init** reads the CSV files in `seeds/seeds_dev/` and loads them into `raw.duckdb` — a file that acts as the raw data warehouse.
 2. **dbt** picks up from there, runs all the staging → intermediate → mart models, and writes the results to `analytics.duckdb`.
 3. **chat-bi** connects to both the analytics database and the dbt service, so you can ask plain-English questions like:
    - *"Report on reliability of my EV charging network"*
@@ -70,12 +70,18 @@ ports.csv                                                    │
 
 ## Sample data
 
-The `seeds/` folder contains synthetic OCPP 1.6 logs donated for this project:
+`seeds/seeds_dev/` contains the synthetic OCPP 1.6 logs the demo runs on:
 
 | File | Contents |
 |------|----------|
-| `ocpp_1_6_synthetic_logs_14d.csv` | 14 days of synthetic EV charger messages (~2 MB) |
-| `ports.csv` | Reference data: charger ports, connector types, and commission dates |
+| `ocpp_1_6_synthetic_logs.csv` | Synthetic EV charger messages, Oct 1 to Nov 19, 2025 (~4.5 MB) |
+| `chargers.csv` | Reference data: chargers, their locations, and commission dates |
+| `ports.csv` | Reference data: charger ports and their max power |
+| `connectors.csv` | Reference data: connectors per port and their types |
+
+The raw table keeps its historical name, `ocpp_1_6_synthetic_logs_14d` (`ocpp_logs_identifier` in `dbt_project.yml`).
+
+`seeds/seeds_confirmatory/` holds a second network, generated from its `scenario.yml` on the first start. See its `scenario.md`.
 
 ---
 
