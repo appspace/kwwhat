@@ -1,0 +1,2 @@
+# Too large for git; duckdb-init generates it from scenario.yml with ../generate_seed.py when missing
+ocpp_1_6_synthetic_logs.csv

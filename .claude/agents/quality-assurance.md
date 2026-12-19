@@ -104,7 +104,7 @@ Adapters you can test locally (DuckDB and Postgres run in Docker, so the Docker 
 
 #### DuckDB
 
-The demo stack loads the raw CSVs from `demo/seeds/` into `/data/raw.duckdb`, then the `dbt` service builds into `/data/analytics.duckdb` on the `duckdb-data` volume. The repo is mounted at `/kwwhat`, so the container always runs your working tree.
+The demo stack loads the raw CSVs from `demo/seeds/seeds_dev/` into `/data/raw.duckdb`, then the `dbt` service builds into `/data/analytics.duckdb` on the `duckdb-data` volume. The repo is mounted at `/kwwhat`, so the container always runs your working tree.
 
 Full pipeline (seed, full-refresh run, data tests, then unit tests):
 
@@ -139,7 +139,7 @@ There is no Postgres target in `~/.dbt/profiles.yml`, and the host Python is too
    docker network create kwwhat-pg-net
    docker run -d --rm --name kwwhat-pg --network kwwhat-pg-net \
      -e POSTGRES_USER=kwwhat -e POSTGRES_PASSWORD=kwwhat -e POSTGRES_DB=kwwhat \
-     -v "$PWD/demo/seeds:/seeds:ro" postgres:16-alpine
+     -v "$PWD/demo/seeds/seeds_dev:/seeds:ro" postgres:16-alpine
    until docker exec kwwhat-pg pg_isready -U kwwhat -q; do sleep 1; done
    docker exec -i kwwhat-pg psql -U kwwhat -v ON_ERROR_STOP=1 -q <<'SQL'
    create schema seed;
@@ -147,7 +147,7 @@ There is no Postgres target in `~/.dbt/profiles.yml`, and the host Python is too
    create table seed.chargers (charge_point_id text, location_id text, commissioned_ts text, decommissioned_ts text);
    create table seed.ports (charge_point_id text, port_id text);
    create table seed.connectors (charge_point_id text, port_id text, connector_id text, connector_type text);
-   \copy seed.ocpp_1_6_synthetic_logs_14d from '/seeds/ocpp_1_6_synthetic_logs_14d.csv' csv header
+   \copy seed.ocpp_1_6_synthetic_logs_14d from '/seeds/ocpp_1_6_synthetic_logs.csv' csv header
    \copy seed.chargers from '/seeds/chargers.csv' csv header
    \copy seed.ports from '/seeds/ports.csv' csv header
    \copy seed.connectors from '/seeds/connectors.csv' csv header

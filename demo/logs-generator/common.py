@@ -23,8 +23,8 @@ from typing import Any
 
 import websockets
 
-DEFAULT_CONNECTORS_FILE = Path(__file__).resolve().parent.parent / "seeds" / "connectors.csv"
-DEFAULT_CHARGERS_FILE = Path(__file__).resolve().parent.parent / "seeds" / "chargers.csv"
+DEFAULT_CONNECTORS_FILE = Path(__file__).resolve().parent.parent / "seeds" / "seeds_dev" / "connectors.csv"
+DEFAULT_CHARGERS_FILE = Path(__file__).resolve().parent.parent / "seeds" / "seeds_dev" / "chargers.csv"
 DEFAULT_VENDOR_CODES_FILE = Path(__file__).resolve().parents[2] / "seeds" / "chargex_mrec_codes.csv"
 DEFAULT_MAX_POWER_KW = 50.0
 # OCPP limits a message id to 36 characters. Ids are "<charge point id>-<type>-<number>", the type
@@ -847,14 +847,14 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=DEFAULT_CONNECTORS_FILE,
         help="Connectors CSV (charge_point_id, port_id, connector_id, max_power_kw) "
-        "(default: ../seeds/connectors.csv).",
+        "(default: ../seeds/seeds_dev/connectors.csv).",
     )
     parser.add_argument(
         "--chargers-file",
         type=Path,
         default=DEFAULT_CHARGERS_FILE,
         help="Chargers CSV (charge_point_id, commissioned_ts, decommissioned_ts) "
-        "(default: ../seeds/chargers.csv).",
+        "(default: ../seeds/seeds_dev/chargers.csv).",
     )
     parser.add_argument(
         "--ignore-lifecycle",

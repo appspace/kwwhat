@@ -96,7 +96,7 @@ When every idTag is accepted, runs give the same log for the same seed as before
 
 ## Lifecycle
 
-The client reads `commissioned_ts` and `decommissioned_ts` of the charger from `--chargers-file` (default `../seeds/chargers.csv`) and only generates traffic inside that period, so the logs agree with the reference data dbt reads.
+The client reads `commissioned_ts` and `decommissioned_ts` of the charger from `--chargers-file` (default `../seeds/seeds_dev/chargers.csv`) and only generates traffic inside that period, so the logs agree with the reference data dbt reads.
 
 - The period is cut to the commissioned period. A run that starts before `commissioned_ts` starts at the commissioning time with a BootNotification.
 - Nothing is sent after `decommissioned_ts` (a 1 second margin keeps the response rows inside too). A session that could not finish before the decommissioning is not started, so no transaction is ever left open.
@@ -104,7 +104,7 @@ The client reads `commissioned_ts` and `decommissioned_ts` of the charger from `
 - A blank `decommissioned_ts` means the charger is still in commission. A charger missing from the file has no limits.
 - `--ignore-lifecycle` turns all of this off.
 
-To see which chargers exist and when they are in commission, look at `demo/seeds/chargers.csv`, and at `demo/seeds/connectors.csv` for their layout.
+To see which chargers exist and when they are in commission, look at `demo/seeds/seeds_dev/chargers.csv`, and at `demo/seeds/seeds_dev/connectors.csv` for their layout.
 
 - **Live charger:** pick one with a blank `decommissioned_ts` and a `--start` after its `commissioned_ts`.
 - **Decommissioning:** pick one with a `decommissioned_ts` and a `--start` before it, with enough `--days` to reach it. The series stops at the decommissioning.
@@ -147,8 +147,8 @@ Use `--seed` together with `--start` for reproducible output. The OCPP 2.0.1 tra
 |---|---|---|
 | `--ocpp-version` | `1.6` | OCPP version to speak, `1.6` or `2.0.1`. |
 | `--charge-point-id` | `CH-002` | Charge point id, used in the websocket URL and in the output `id` column. |
-| `--connectors-file` | `../seeds/connectors.csv` | Connectors CSV, see below. |
-| `--chargers-file` | `../seeds/chargers.csv` | Chargers CSV with commissioned and decommissioned dates, see Lifecycle below. |
+| `--connectors-file` | `../seeds/seeds_dev/connectors.csv` | Connectors CSV, see below. |
+| `--chargers-file` | `../seeds/seeds_dev/chargers.csv` | Chargers CSV with commissioned and decommissioned dates, see Lifecycle below. |
 | `--ignore-lifecycle` | off | Do not limit traffic to the charger's commissioned and decommissioned dates. |
 | `--output` | `ocpp_client_generated_logs.csv` | Output CSV path. |
 | `--start` | now minus `--days` | Simulated start time, ISO 8601. UTC if no zone is given. Not allowed when `--append` continues an existing file. |
@@ -171,7 +171,7 @@ Use `--seed` together with `--start` for reproducible output. The OCPP 2.0.1 tra
 
 ### Connectors file
 
-`--connectors-file` points to a CSV like `demo/seeds/connectors.csv` with the columns `charge_point_id`, `port_id`, `connector_id` and `max_power_kw`. Rows are filtered by `--charge-point-id`.
+`--connectors-file` points to a CSV like `demo/seeds/seeds_dev/connectors.csv` with the columns `charge_point_id`, `port_id`, `connector_id` and `max_power_kw`. Rows are filtered by `--charge-point-id`.
 
 - Connectors of the same `port_id` share one port, so only one of them is in use at a time.
 - `port_id` is used as the EVSE id in 2.0.1. OCPP 1.6 has no EVSE concept, so only `connector_id` is sent.

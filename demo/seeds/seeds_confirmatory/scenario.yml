@@ -1,0 +1,104 @@
+# Confirmatory seed of the metrics tree study, read by ../generate_seed.py. scenario.md describes it in prose.
+# Times are UTC. Weeks are numbered from data_start (week 1 starts Mon Jan 5, 2026).
+
+data_start: "2026-01-05 00:00"
+data_end: "2026-03-04 12:00"
+heartbeat_interval: 300
+
+# Every port, every charger, unless a rule below changes it
+base:
+  sessions-per-port-per-day: 5.0
+  failed-attempt-probability: 0.05
+  fault-probability: 0.03
+  retry-probability: 0.3
+  authorize-probability: 0.3
+
+# Every charger has 2 ports of 2 connectors: port, connector, type, max kW
+connectors:
+  - [1, 1, CCS, 150]
+  - [1, 2, NACS, 150]
+  - [2, 3, CCS, 50]
+  - [2, 4, CHAdeMO, 50]
+
+# idTag pools, drawn in this order from one seeded generator
+driver_pools:
+  seed: 20261125
+  sizes:
+    general: 400
+    LOC-103: 60
+    LOC-105: 120
+
+locations:
+  LOC-101: { chargers: [CH-111, CH-112, CH-113], pool: general }
+  LOC-102: { chargers: [CH-121, CH-122], pool: general }
+  LOC-103: { chargers: [CH-131, CH-132, CH-133], pool: LOC-103 }
+  LOC-104: { chargers: [CH-141, CH-142], pool: general }
+  LOC-105: { chargers: [CH-151, CH-152], pool: LOC-105 }
+  LOC-106: { chargers: [CH-161, CH-162], pool: general }
+  LOC-107: { chargers: [CH-171, CH-172], pool: general }
+  LOC-108: { chargers: [CH-181, CH-182], pool: general }
+
+# Chargers not listed are commissioned at data_start and never decommissioned
+commissioned:
+  CH-151: "2026-01-26 08:00" # E07
+  CH-152: "2026-01-26 08:00" # E07
+decommissioned:
+  CH-113: "2026-02-09 08:00" # E06
+
+# Applied in order; a later rule overrides an earlier one for the same parameter.
+# A rule targets chargers or locations, and applies throughout, in one week, from a week on, or on one date.
+rules:
+  - { locations: [LOC-105], set: { sessions-per-port-per-day: 10.0 } }
+  - { locations: [LOC-101], set: { sessions-per-port-per-day: 8.0 } }
+  - { id: E10, locations: [LOC-102], from_week: 2, set: { sessions-per-port-per-day: 8.0 } }
+  - { id: E01, chargers: [CH-112], week: 3, set: { fault-probability: 0.5 } }
+  - { id: E02, chargers: [CH-131], week: 2, set: { fault-probability: 0.45 } }
+  - { id: E13, chargers: [CH-133], set: { fault-probability: 0.8 } }
+  - { id: E13, chargers: [CH-131, CH-132], week: 4, set: { sessions-per-port-per-day: 1.5 } }
+  - { id: E18, locations: [LOC-104], week: 1, set: { fault-probability: 0.4 } }
+  - id: E11
+    locations: [LOC-104]
+    week: 7
+    set: { failed-attempt-probability: 0.35, retry-probability: 0.9 }
+  - { id: E09, locations: [LOC-106], week: 3, set: { sessions-per-port-per-day: 2.5 } }
+  - { id: E15, chargers: [CH-121], date: "2026-02-19", set: { fault-probability: 0.7 } }
+  - { id: E16, locations: [LOC-101], date: "2026-01-31", set: { sessions-per-port-per-day: 3.0 } }
+  - id: E19
+    chargers: [CH-151]
+    week: 6
+    set: { failed-attempt-probability: 0.5, retry-probability: 0.0 }
+  - id: E12
+    chargers: [CH-171]
+    week: 3
+    set: { failed-attempt-probability: 0.4, retry-probability: 0.0 }
+  - id: E20
+    chargers: [CH-172]
+    week: 6
+    set: { fault-probability: 0.3, retry-probability: 0.95 }
+  - id: E22
+    chargers: [CH-171]
+    week: 8
+    set: { fault-probability: 1.0, sessions-per-port-per-day: 20.0 }
+
+# A charger sends nothing while offline: either one window, or the same hours every day of a week
+offline:
+  - { id: E03, chargers: [CH-141, CH-142], from: "2026-01-27 00:00", to: "2026-01-30 00:00" }
+  - { id: E04, chargers: [CH-162], from: "2026-02-11 00:00", to: "2026-02-12 00:00" }
+  - { id: E05, chargers: [CH-121, CH-122], daily: { week: 5, from_hour: 17, to_hour: 21 } }
+  - { id: E14, chargers: [CH-161, CH-162], daily: { week: 8, from_hour: 6, to_hour: 10 } }
+  - { id: E17, chargers: [CH-161], from: "2026-02-02 00:00", to: "2026-02-05 00:00" }
+
+# Server-side authorization list: the first N idTags of a pool get a status from a time on
+auth_list:
+  - id: E08
+    pool: LOC-103
+    first: 30
+    status: Expired
+    from_ts: "2026-02-16T00:00:00Z"
+    expiry_date: "2026-02-15T23:59:59Z"
+  - id: E21
+    pool: LOC-105
+    first: 48
+    status: Blocked
+    from_ts: "2026-02-23T00:00:00Z"
+    expiry_date: ""

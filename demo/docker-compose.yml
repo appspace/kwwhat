@@ -7,7 +7,8 @@ services:
     build: ./duckdb-init
     volumes:
       - duckdb-data:/data
-      - ./${SEED_DIR:-seeds}:/seeds:ro  # seed CSVs under demo/; SEED_DIR=seeds_confirmatory for the study's confirmatory run
+      - ./seeds/${SEED_DIR:-seeds_dev}:/seeds  # seed folder under demo/seeds; SEED_DIR=seeds_confirmatory for the study's confirmatory run (writable: its log file is generated on the first start)
+      - ../:/kwwhat:ro                 # generate_seed.py and the logs-generator, used only by a seed folder with scenario.yml
 
   # ── Service 2 ──────────────────────────────────────────────────────────────
   # Runs dbt build: staging → intermediate → marts written to analytics.duckdb.
