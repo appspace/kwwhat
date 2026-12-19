@@ -1362,3 +1362,27 @@ unit_tests:
         - {unique_id: 'UID-002', connector_id: 'CH-001-3', port_id: 'CH-001-2'}
         - {unique_id: 'UID-003', connector_id: 'CH-002-0', port_id: null}
         - {unique_id: 'UID-004', connector_id: null, port_id: null}
+
+  # Open commission spans end where downtime has been processed, not at the latest raw log.
+  - name: test_int_charger_commissioned_daily_open_span_ends_at_processed_watermark
+    description: "A charger still in commission counts minutes up to int_status_changes' watermark. Raw logs that the pipeline hasn't processed yet add no commissioned minutes, so uptime can't count them as up."
+    model: int_charger_commissioned_daily
+    given:
+      - input: ref('int_chargers')
+        rows:
+          - {charger_id: 'CH-001', commissioned_ts: '2025-10-01 00:00:00', decommissioned_ts: null}
+          - {charger_id: 'CH-002', commissioned_ts: '2025-10-01 00:00:00', decommissioned_ts: '2025-10-01 06:00:00'}
+      - input: ref('int_status_changes')
+        rows:
+          - {_incremental_ts: '2025-10-02 12:00:00'}
+          - {_incremental_ts: '2025-10-01 18:00:00'}
+      - input: ref('dim_dates')
+        rows:
+          - {date_id: '2025-10-01'}
+          - {date_id: '2025-10-02'}
+          - {date_id: '2025-10-03'}
+    expect:
+      rows:
+        - {charger_id: 'CH-001', date_id: '2025-10-01', commissioned_minutes: 1440}
+        - {charger_id: 'CH-001', date_id: '2025-10-02', commissioned_minutes: 720}
+        - {charger_id: 'CH-002', date_id: '2025-10-01', commissioned_minutes: 360}

@@ -13,12 +13,14 @@ with chargers as (
     where commissioned_ts is not null
 ),
 
--- A charger still in commission counts up to the latest OCPP log, where ongoing offline outages also end
+-- A charger still in commission counts up to the end of processed data: int_status_changes' watermark, which the
+-- downtime models share as dense_watermark_relation. Ending at the latest raw log instead would count minutes that
+-- downtime hasn't been computed for yet as up, and would make this view read the raw source at query time.
 charger_commissioned_span as (
     select
         charger_id,
         commissioned_ts,
-        coalesce(decommissioned_ts, {{ latest_ocpp_log_ts() }}) as decommissioned_ts
+        coalesce(decommissioned_ts, (select max(_incremental_ts) from {{ ref('int_status_changes') }})) as decommissioned_ts
     from chargers
 ),
 
