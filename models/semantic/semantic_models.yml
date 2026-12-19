@@ -526,6 +526,35 @@ metrics:
         - name: active_identified_drivers
         - name: approximate_anonymous_active_drivers
 
+  - name: new_drivers
+    description: "Identified drivers first seen in the period (by first_seen_ts, the earliest visit end). Network-wide only: the drivers model has no location, so it can't be filtered by location. New to the available history: in the first weeks of data, drivers who charged before it began also count as new."
+    label: "New drivers"
+    type: simple
+    type_params:
+      measure:
+        name: new_drivers_count
+        fill_nulls_with: 0
+
+  - name: returning_drivers
+    description: "Identified drivers with a visit in the period who were first seen before it. Every driver first seen in a period has a visit that ends in it, so this is active_identified_drivers minus new_drivers. Network-wide only, like new_drivers."
+    label: "Returning drivers"
+    type: derived
+    type_params:
+      expr: active_identified_drivers - new_drivers
+      metrics:
+        - name: active_identified_drivers
+        - name: new_drivers
+
+  - name: visits_per_driver
+    description: "Visits per active driver: total_visits divided by active_drivers_upper_bound. Each anonymous visit counts as one driver with one visit, so a shift from authenticated to anonymous visits lowers it with no change in how often people charge."
+    label: "Visits per driver"
+    type: derived
+    type_params:
+      expr: total_visits * 1.0 / nullif(active_drivers_upper_bound, 0)
+      metrics:
+        - name: total_visits
+        - name: active_drivers_upper_bound
+
   - name: total_commissioned_minutes
     description: "Total minutes ports were commissioned (in service) over the period. Denominator of uptime."
     label: "Total commissioned minutes"

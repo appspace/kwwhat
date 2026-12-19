@@ -38,6 +38,9 @@ This project is designed for AI engineers, data practitioners, and CSMS provider
 | `active_identified_drivers` | Distinct identified drivers with a visit in the period, a lower bound on active drivers |
 | `approximate_anonymous_active_drivers` | Visits with no id_tag, each counted as one driver |
 | `active_drivers_upper_bound` | Active identified drivers plus approximate anonymous drivers, an upper bound on active drivers |
+| `new_drivers` | Identified drivers first seen in the period, network-wide |
+| `returning_drivers` | Active identified drivers first seen before the period, network-wide |
+| `visits_per_driver` | Total visits divided by active drivers (upper bound) |
 
 ---
 
