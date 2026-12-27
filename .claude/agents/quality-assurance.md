@@ -47,44 +47,24 @@ Run `dbt test --select <model>` and report:
 
 For incremental models a full-refresh and an incremental rebuild over the same data must land on identical results. Run this check on request, and proactively before approving a PR that changes a model's `unique_key`, its incremental filter, its buffer/merge CTEs, or the `incremental_date_range` macro and its watermark selection logic.
 
-**Run it on the demo DuckDB, not Snowflake.** The demo (`demo/docker-compose.yml`) has a `dbt` service with the DuckDB adapter and the project mounted at `/kwwhat`; its data lives in the `demo_duckdb-data` volume (`raw.duckdb` for sources, `analytics.duckdb` for models). Every `dbt ...` command in the steps below runs inside that container, from the repo root:
+The check is a script, `qa/parity_test.py`. Run it, do not repeat its steps by hand. It uses the demo DuckDB, from the repo root:
 
 ```bash
-docker compose -f demo/docker-compose.yml run --rm --no-deps --entrypoint dbt dbt <dbt args> --target duckdb --target-path /tmp/dbt-target --log-path /tmp/dbt-logs
+docker compose -f demo/docker-compose.yml run --rm --entrypoint python dbt /kwwhat/qa/parity_test.py
 ```
 
-- `--entrypoint dbt` skips the service's default entrypoint (which does a full seed + full-refresh build); `--no-deps` skips re-running `duckdb-init`.
-- `--target-path` / `--log-path` keep compiled files and logs inside the container, so the host's Snowflake `target/` isn't overwritten.
-- Before starting, refresh the raw data if the seeds may have changed: `docker compose -f demo/docker-compose.yml up duckdb-init`.
-- Shell state doesn't persist between commands, so write the full prefix each time.
+It writes its database, `report.json` and dbt logs to `/data/parity` on the `duckdb-data` volume, and leaves the demo's `analytics.duckdb` alone. Each run replaces the previous one.
 
-A two-day `incremental_window` splits the 14 days of seed data into 8 windows, which exercises the merge logic at every other day boundary. Do not use one-day windows: the seed has no transactions or meter values on 2025-10-13, so a one-day window there writes nothing and `int_transactions`, `int_meter_values`, and `fact_interval_data` stall on it permanently.
+Exit code `0` is a match, `1` means models diverge or dbt tests fail, `2` means the check could not finish. Your job is to interpret the result:
 
-Use the `qa_snapshot_model` / `qa_drop_snapshot` macros (`macros/qa_snapshot_table.sql`) to materialize each build's output as its own table, so a failure leaves the exact divergent rows queryable instead of just a pass/fail number. "Each model" below means every model from `dbt ls --select config.materialized:incremental --resource-type model`.
-
-Run all tests (`dbt test`, data and unit) once after the baseline and once after the catch-up, not on every pass.
-
-1. **Full-refresh baseline**
-   - `dbt seed`, `dbt run --full-refresh`, then `dbt test`
-   - Snapshot each model: `dbt run-operation qa_snapshot_model --args '{model_name: <model>, suffix: full}'`
-2. **Empty start**
-   - `dbt run --full-refresh --vars '{"incremental_window": {"unit": "day", "length": 0}}'` creates the incremental tables with no rows. Normal models then advance from `start_processing_date` using their own `max(_incremental_ts)`.
-3. **Two-day passes**
-   - Repeat `dbt run --vars '{"incremental_window": {"unit": "day", "length": 2}}'` over the whole project. Keep `int_status_changes`, `int_faulted_outages`, `int_offline_outages`, and `fact_downtime_daily` in the same invocation. The sparse consumers use the latest two distinct `int_status_changes._incremental_ts` values and must not be allowed to fall behind while the dense model advances separately.
-   - After each pass, record `max(_incremental_ts)` in every normal incremental model and compare it with the source maximum `stg_ocpp_logs.ingested_timestamp`. Exclude the three sparse consumers from this check because their own outputs may legitimately be empty; `int_status_changes` is their processing clock.
-   - Catch-up is complete when `int_status_changes` has reached the source maximum and one more whole-project pass leaves every model's watermark and results unchanged.
-   - A normal model may then sit below the source maximum only if it has no qualifying input after its watermark: no source logs with the OCPP actions it reads (the action list at the top of its SQL), or no upstream rows with `updated_ts` after it for models that read another model. The seed's last hours (2025-10-15) contain only Heartbeats, so most normal models legitimately end at 2025-10-15 00:00.
-   - If a normal model has qualifying input after its watermark but the watermark does not advance, it has stalled. Stop, report the model, its last watermark, and the first qualifying input row after it.
-   - Run `dbt test`, then snapshot each model with `suffix: incremental`.
-4. **Compare**, for each model
-   - `dbt show --inline "select * exclude (_incremental_ts) from {{ target.database }}.{{ target.schema }}.<model>_full except select * exclude (_incremental_ts) from {{ target.database }}.{{ target.schema }}.<model>_incremental"`, and the same in the other direction.
-   - `_incremental_ts` is excluded because it is the window end: the full refresh stamps every row with the source maximum and the passes stamp window boundaries, so it never matches by design.
-   - Also compare `count(*)`: `except` ignores duplicate rows.
-   - Always qualify snapshot tables with the database, as the macros do. On DuckDB the schema name alone is ambiguous: `ANALYTICS` matches both the schema and the `analytics` catalog.
-   - Both diffs must be empty and the counts equal. Any divergent row is a correctness bug: report it like a failing `dbt test`, with the full row(s) and the first diverging model in DAG order (do not fix it yourself, see "What you do not do").
-5. **Clean up**
-   - Drop the snapshots of models that matched; leave diverging models' snapshots in place and name them, fully qualified, in the report.
-   - Finish with `dbt run --full-refresh` so the demo tables are complete again.
+- **Diverging models** (`models`, `first_diverging_model` in the report): `full_rows`, `incremental_rows` and sample rows are in the report. Every divergent row is a correctness bug. Models can diverge independently, so check each branch of the DAG, not only the first one. The full snapshots of diverging models stay in `parity.duckdb` as `qa_full.<model>` and `qa_incremental.<model>`; query them when the sample is not enough:
+  ```bash
+  docker compose -f demo/docker-compose.yml run --rm --no-deps --entrypoint python dbt -c \
+    "import duckdb; print(duckdb.connect('/data/parity/parity.duckdb', read_only=True).sql('select * from qa_incremental.<model>'))"
+  ```
+- **Failed tests** (`failed_tests`): reported separately for the full-refresh and incremental builds. A test that fails only after the incremental build is usually a consequence of a divergence.
+- **Lagging models** (`lagging_models`): normal models whose watermark ended below `source_max`. This is expected when a model has no qualifying input after its watermark. A stall that loses rows also shows up as a divergence.
+- **Exit code 2** (`error`): a dbt command failed, or `int_status_changes` stopped advancing. A gap in the raw data longer than the incremental window (default 7 days, `--window-days`) stalls it permanently.
 
 Add a row for this to the coverage table: `Full-refresh vs. incremental parity | row-level diff | ✓/✗ | ✓/✗`.
 
