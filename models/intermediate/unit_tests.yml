@@ -978,6 +978,66 @@ unit_tests:
         - {charger_id: 'CH-001', from_ts: 2025-10-01 09:00:00, to_ts: 2025-10-01 12:00:00, duration_minutes: 180, _incremental_ts: 2025-10-01 12:00:00}
 
 
+  - name: test_offline_outages_rerun_of_same_window_keeps_one_outage
+    description: >
+      The dense status-change clock has not advanced since the last run, so the 10:00-11:00 window
+      is processed again. The saved outage already runs to 11:00, past the window start. The
+      still-silent charger must keep that one outage, not gain a second one starting at 10:00.
+    model: int_offline_outages
+    overrides:
+      macros:
+        is_incremental: true
+      vars:
+        start_processing_date: '2025-10-01 00:00:00'
+    given:
+      - input: ref('int_status_changes')
+        rows:
+          - {_incremental_ts: 2025-10-01 10:00:00}
+          - {_incremental_ts: 2025-10-01 11:00:00}
+      - input: this
+        rows:
+          - {charger_id: 'CH-001', from_ts: 2025-10-01 09:00:00, to_ts: 2025-10-01 11:00:00, duration_minutes: 120, _incremental_ts: 2025-10-01 11:00:00}
+      - input: ref('stg_ocpp_logs')
+        rows:
+          - {charger_id: 'CLOCK-CHARGER', action: 'Heartbeat', message_type_id: '2', ingested_timestamp: 2025-10-01 11:00:00}
+      - input: ref('int_chargers')
+        rows:
+          - {charger_id: 'CH-001', commissioned_ts: 2025-10-01 08:00:00, decommissioned_ts: null}
+    expect:
+      rows:
+        - {charger_id: 'CH-001', from_ts: 2025-10-01 09:00:00, to_ts: 2025-10-01 11:00:00, duration_minutes: 120}
+
+
+  - name: test_offline_outages_rerun_keeps_one_outage_for_recovered_charger
+    description: >
+      The same window is processed again after the charger came back at 10:20. The saved outage
+      (09:00-10:20) covers the window start, so the 10:00-10:20 piece belongs to it.
+    model: int_offline_outages
+    overrides:
+      macros:
+        is_incremental: true
+      vars:
+        start_processing_date: '2025-10-01 00:00:00'
+    given:
+      - input: ref('int_status_changes')
+        rows:
+          - {_incremental_ts: 2025-10-01 10:00:00}
+          - {_incremental_ts: 2025-10-01 10:22:00}
+      - input: this
+        rows:
+          - {charger_id: 'CH-001', from_ts: 2025-10-01 09:00:00, to_ts: 2025-10-01 10:20:00, duration_minutes: 80, _incremental_ts: 2025-10-01 10:22:00}
+      - input: ref('stg_ocpp_logs')
+        rows:
+          - {charger_id: 'CH-001', action: 'Heartbeat', message_type_id: '2', ingested_timestamp: 2025-10-01 10:20:00}
+          - {charger_id: 'CLOCK-CHARGER', action: 'Heartbeat', message_type_id: '2', ingested_timestamp: 2025-10-01 10:22:00}
+      - input: ref('int_chargers')
+        rows:
+          - {charger_id: 'CH-001', commissioned_ts: 2025-10-01 08:00:00, decommissioned_ts: null}
+    expect:
+      rows:
+        - {charger_id: 'CH-001', from_ts: 2025-10-01 09:00:00, to_ts: 2025-10-01 10:20:00, duration_minutes: 80}
+
+
 
   # ── int_connector_preparing ─────────────────────────────────────────────────
 

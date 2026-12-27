@@ -11,8 +11,10 @@
 -- Watermark: the latest two distinct int_status_changes._incremental_ts values define this sparse model's window;
 -- the upper boundary remains capped by incremental_window and the newest source event.
 -- Source messages are read through the inclusive upper boundary so an outage cut off by the prior run can continue.
--- Reprocessing: an ongoing outage ends at the window end, then the next window's boundary outage joins it
--- (to_ts = from_timestamp) and extends it via least/greatest. A window with no messages writes nothing.
+-- Reprocessing: an ongoing outage ends at the window end, then the next window's boundary outage joins it and
+-- extends it via least/greatest. The saved outage may already run past the window start (the same window is read
+-- again when int_status_changes has not advanced), so the join takes any outage that covers or touches that start.
+-- A window with no messages writes nothing.
 -- Late arrivals before the boundary require a backfill or full refresh.
 
 
@@ -145,14 +147,16 @@ new_outages as (
 ),
 
 {% if is_incremental() %}
--- Read open outages that might continue into the current period
+-- Read saved outages that started before this window and reach it
 open_outages as (
     select
         charger_id,
         from_ts,
-        to_ts
+        to_ts,
+        (select from_timestamp from incremental_date_range) as window_start_ts
     from {{ this }}
-    where to_ts = (select from_timestamp from incremental_date_range)
+    where from_ts < (select from_timestamp from incremental_date_range)
+        and to_ts >= (select from_timestamp from incremental_date_range)
 ),
 
 merged_outages as (
@@ -163,7 +167,7 @@ merged_outages as (
     from new_outages as n
     left join open_outages as o
         on n.charger_id = o.charger_id
-        and o.to_ts = n.from_ts
+        and o.window_start_ts = n.from_ts
 ),
 
 all_outages as (
